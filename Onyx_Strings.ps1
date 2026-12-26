@@ -19,6 +19,17 @@ if (-not [Environment]::Is64BitProcess) {
     Write-Host 'Run this in 64-bit PowerShell (not the x86 one).' -ForegroundColor Red
     return
 }
+
+if ($MinLength -lt 4) { $MinLength = 4 }
+if ($Samples -lt 1) { $Samples = 1 }
+if ($ProcessId -lt 0) {
+    Write-Host 'ProcessId must be zero (auto-detect) or a positive PID.' -ForegroundColor Red
+    return
+}
+if ($KeywordFile -and -not (Test-Path -LiteralPath $KeywordFile -PathType Leaf)) {
+    Write-Host ("Keyword file not found: " + $KeywordFile) -ForegroundColor Red
+    return
+}
  
 if (-not ('OnyxScan' -as [type])) {
 Add-Type -TypeDefinition @'
@@ -187,16 +198,26 @@ public static class OnyxScan {
  
     // when a block can't be read, split it and retry so one bad page doesn't hide the rest
     static void ReadScan(IntPtr h, ulong addr, int size, byte[] buf) {
-        UIntPtr got;
-        if (ReadProcessMemory(h, (IntPtr)(long)addr, buf, (UIntPtr)size, out got) && got != UIntPtr.Zero) {
-            int n = (int)(ulong)got;
+        if (size <= 0) return;
+        UIntPtr got = UIntPtr.Zero;
+        bool ok = ReadProcessMemory(h, (IntPtr)(long)addr, buf, (UIntPtr)size, out got);
+        int n = got == UIntPtr.Zero ? 0 : (int)(ulong)got;
+
+        // Windows can return a partial read. Scan the bytes it did return,
+        // then retry only the unread tail instead of throwing those bytes away.
+        if (n > 0) {
             ScanAscii(buf, n, addr);
             ScanWide(buf, n, addr);
+            if (n < size) ReadScan(h, addr + (ulong)n, size - n, buf);
             return;
         }
+
+        // If the page is unreadable, split the request so readable pages
+        // on either side are still scanned.
         if (size <= 4096) return;
         int half = (size / 2) & ~4095;
         if (half == 0) half = 4096;
+        if (half >= size) half = size / 2;
         ReadScan(h, addr, half, buf);
         ReadScan(h, addr + (ulong)half, size - half, buf);
     }
@@ -716,4 +737,4 @@ do {
             }
         }
     }
-} while ($again
+} while ($again)

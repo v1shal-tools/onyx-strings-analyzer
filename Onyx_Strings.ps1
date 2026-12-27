@@ -3,11 +3,9 @@
   Onyx Strings Analyzer  -  Created by 0 v1shal
   Read-only scan of javaw.exe / java.exe memory (optionally dwm.exe) for known cheat strings.
 
-  -Dwm              also scan dwm.exe for autoclicker strings without asking
-  -MappedImageOnly  only Image + Mapped memory (same as the manual Process Hacker steps)
   -KeywordFile      extra keywords, one per line (flagged MEDIUM)
 #>
-param([switch]$Dwm, [switch]$MappedImageOnly, [string]$KeywordFile)
+param([string]$KeywordFile)
 
 $Engine = @'
 using System;
@@ -232,71 +230,133 @@ $javaSets = @(
     @{ Level = 'LOW';    Words = Split-List $Low }
 )
 
-# ---------------- run ----------------
+# ---------------- interface ----------------
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
-Clear-Host
-Write-Host @'
-   ____  _   ___     ____  __
-  / __ \| \ | \ \   / /\ \/ /
- | |  | |  \| |\ \_/ /  \  /
- | |__| | |\  | \   /   /  \
-  \____/|_| \_|  |_|   /_/\_\
-     S T R I N G S   A N A L Y Z E R
-'@ -ForegroundColor Cyan
-Write-Host "  Created by 0 v1shal`n" -ForegroundColor White
-
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not [Environment]::Is64BitProcess) { Write-Host "  Run this in 64-bit PowerShell." -ForegroundColor Red; Read-Host "  Press Enter to exit"; return }
-if (-not $admin) { Write-Host "  Not running as Administrator: results may be incomplete and dwm.exe cannot be read.`n" -ForegroundColor Yellow }
-try { [Memory]::EnableDebug() } catch { }
-
+$TL=[string][char]0x2554; $TR=[string][char]0x2557; $BL=[string][char]0x255A; $BR=[string][char]0x255D
+$H=[string][char]0x2550; $V=[string][char]0x2551; $Dot=[string][char]0x25CF; $Arrow=[string][char]0x2514
+$Width = 70
+$Colors = @{ HIGH = 'Red'; MEDIUM = 'Yellow'; LOW = 'DarkGray' }
 $report = New-Object System.Collections.Generic.List[string]
-$report.Add("Onyx Strings Analyzer - Created by 0 v1shal - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
-$script:totals = @{ HIGH = 0; MEDIUM = 0; LOW = 0 }
-$script:scannedCount = 0
-$script:incomplete = $false
 
 function Out-Line([string]$Text, [ConsoleColor]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color; $report.Add($Text) }
 
-function Invoke-Target($Proc, [hashtable[]]$Sets) {
-    Out-Line "`n  [$($Proc.ProcessName).exe  PID $($Proc.Id)]" Cyan
+function Out-Box([string[]]$Lines, [ConsoleColor]$Color = 'Cyan') {
+    Out-Line ("  $TL" + ($H * $Width) + $TR) $Color
+    foreach ($l in $Lines) {
+        if ($l.Length -gt $Width - 2) { $l = $l.Substring(0, $Width - 2) }
+        Out-Line ("  $V  " + $l.PadRight($Width - 2) + $V) $Color
+    }
+    Out-Line ("  $BL" + ($H * $Width) + $BR) $Color
+}
+
+function Show-Header {
+    Clear-Host
+    Write-Host @'
+
+      ____  _   ___     ____  __
+     / __ \| \ | \ \   / /\ \/ /
+    | |  | |  \| |\ \_/ /  \  /
+    | |__| | |\  | \   /   /  \
+     \____/|_| \_|  |_|   /_/\_\
+'@ -ForegroundColor Cyan
+    Write-Host "       S T R I N G S   A N A L Y Z E R" -ForegroundColor White
+    Write-Host "             Created by 0 v1shal`n" -ForegroundColor DarkCyan
+}
+
+function Show-Menu {
+    Show-Header
+    $java = @(Get-Process javaw, java -ErrorAction SilentlyContinue)
+    $mc = if ($java.Count) { "RUNNING  (PID $(($java.Id) -join ', '))" } else { "NOT RUNNING" }
+    $adm = if ($admin) { "YES" } else { "NO - run as Administrator for full results" }
+    Write-Host "   $Dot Minecraft / Java : $mc" -ForegroundColor $(if ($java.Count) { 'Green' } else { 'Red' })
+    Write-Host "   $Dot Administrator    : $adm`n" -ForegroundColor $(if ($admin) { 'Green' } else { 'Yellow' })
+    Out-Box @(
+        "[1]  Full scan      javaw.exe + dwm.exe",
+        "[2]  Java scan      javaw.exe, all memory",
+        "[3]  Quick scan     javaw.exe, Image + Mapped only",
+        "[4]  Clicker scan   dwm.exe only",
+        "[Q]  Quit")
+    $report.Clear()
+}
+
+function Invoke-Target($Proc, [hashtable[]]$Sets, [bool]$Quick) {
+    Out-Line ""
+    Out-Line "  >> $($Proc.ProcessName).exe   PID $($Proc.Id)" Cyan
     $m = New-Matcher $Sets
-    $progress = [Action[long]] { param($n) Write-Host ("`r  scanned {0:N0} MB..." -f ($n / 1MB)) -NoNewline -ForegroundColor DarkGray }
-    $ok = [Memory]::Scan($Proc.Id, $m, [bool]$MappedImageOnly, $progress)
-    Write-Host "`r$(' ' * 50)`r" -NoNewline
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $tick = @{ n = 0 }
+    $progress = [Action[long]] {
+        param($bytes)
+        $spin = '|/-\'[$tick.n++ % 4]
+        Write-Host ("`r   [{0}] Scanning...  {1,7:N0} MB   {2,4:N0}s" -f $spin, ($bytes / 1MB), $clock.Elapsed.TotalSeconds) -NoNewline -ForegroundColor Yellow
+    }
+    Write-Host "   [|] Scanning..." -NoNewline -ForegroundColor Yellow
+    $ok = [Memory]::Scan($Proc.Id, $m, $Quick, $progress)
+    Write-Host "`r$(' ' * 60)`r" -NoNewline
     if (-not $ok -or [Memory]::Scanned -eq 0) {
-        $script:incomplete = $true
-        Out-Line "  SCAN FAILED - memory could not be read (run as Administrator). This is NOT a clean result." Red
+        $script:failed++
+        Out-Box @("SCAN FAILED - memory could not be read.", "Run as Administrator. This is NOT a clean result.") Red
         return
     }
-    $script:scannedCount++
-    Out-Line ("  read {0:N0} MB, unreadable {1:N1} MB" -f ([Memory]::Scanned / 1MB), ([Memory]::Failed / 1MB)) DarkGray
-    if ($m.Hits.Count -eq 0) { Out-Line "  No listed strings found." Green; return }
+    $script:scanned++
+    Out-Line ("     {0:N0} MB read | {1:N1} MB unreadable | {2:N0}s" -f ([Memory]::Scanned / 1MB), ([Memory]::Failed / 1MB), $clock.Elapsed.TotalSeconds) DarkGray
+    if ($m.Hits.Count -eq 0) { Out-Line "     $Dot No listed strings found." Green; return }
 
-    $rank = @{ HIGH = 0; MEDIUM = 1; LOW = 2 }
-    $color = @{ HIGH = 'Red'; MEDIUM = 'Yellow'; LOW = 'DarkGray' }
-    foreach ($f in ($m.Hits.Values | Sort-Object { $rank[$_.Level] }, Keyword)) {
-        $script:totals[$f.Level]++
-        Out-Line ("  [FLAG {0,-6}] {1}  (x{2}, first seen in {3} memory)" -f $f.Level, $f.Keyword, $f.Count, $f.Region) $color[$f.Level]
-        foreach ($s in $f.Samples) { Out-Line "        > $s" DarkGray }
+    foreach ($level in 'HIGH', 'MEDIUM', 'LOW') {
+        $group = @($m.Hits.Values | Where-Object { $_.Level -eq $level } | Sort-Object Keyword)
+        if (-not $group.Count) { continue }
+        $script:totals[$level] += $group.Count
+        Out-Line ""
+        Out-Line ("     $H$H $level ($($group.Count)) " + ($H * (52 - $level.Length))) $Colors[$level]
+        foreach ($f in $group) {
+            Out-Line ("     $Dot {0,-28} x{1,-6} {2}" -f $f.Keyword, $f.Count, $f.Region) $Colors[$level]
+            foreach ($s in $f.Samples) { Out-Line "       $Arrow $s" DarkGray }
+        }
     }
 }
 
-$java = @(Get-Process javaw, java -ErrorAction SilentlyContinue)
-if ($java.Count -eq 0) { Out-Line "  No javaw.exe / java.exe running. Start Minecraft first, then run again." Yellow }
-foreach ($p in $java) { Invoke-Target $p $javaSets }
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not [Environment]::Is64BitProcess) { Write-Host "  Run this in 64-bit PowerShell." -ForegroundColor Red; Read-Host "  Press Enter to exit"; return }
+try { [Memory]::EnableDebug() } catch { }
+try { $Host.UI.RawUI.WindowTitle = 'Onyx Strings Analyzer - 0 v1shal' } catch { }
 
-if ($Dwm -or (Read-Host "`n  Scan dwm.exe for autoclicker strings too? (Y/N)") -match '^\s*y') {
-    $dwmSets = @(@{ Level = 'MEDIUM'; Words = Split-List $DwmWords })
-    foreach ($p in @(Get-Process dwm -ErrorAction SilentlyContinue)) { Invoke-Target $p $dwmSets }
+while ($true) {
+    Show-Menu
+    $choice = (Read-Host "`n   Select").Trim().ToUpper()
+    if ($choice -eq 'Q') { break }
+    if ($choice -notin '1', '2', '3', '4') { continue }
+
+    Show-Header
+    $script:totals = @{ HIGH = 0; MEDIUM = 0; LOW = 0 }
+    $script:scanned = 0; $script:failed = 0
+    $report.Add("Onyx Strings Analyzer - Created by 0 v1shal - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - mode $choice")
+    $missing = $false
+
+    if ($choice -ne '4') {
+        $java = @(Get-Process javaw, java -ErrorAction SilentlyContinue)
+        if (-not $java.Count) { $missing = $true; Out-Line "  javaw.exe is not running." Red }
+        foreach ($p in $java) { Invoke-Target $p $javaSets ($choice -eq '3') }
+    }
+    if ($choice -in '1', '4') {
+        $dwm = @(Get-Process dwm -ErrorAction SilentlyContinue)
+        if (-not $dwm.Count) { $missing = $true; Out-Line "  dwm.exe not found." Red }
+        foreach ($p in $dwm) { Invoke-Target $p @(@{ Level = 'MEDIUM'; Words = Split-List $DwmWords }) $false }
+    }
+
+    $incomplete = $missing -or $script:failed -gt 0 -or $script:scanned -eq 0
+    if ($totals.HIGH) { $verdict = 'CHEAT STRINGS FOUND - review HIGH hits'; $vc = 'Red' }
+    elseif ($totals.MEDIUM -or $totals.LOW) { $verdict = 'SUSPICIOUS - check the hits by hand'; $vc = 'Yellow' }
+    elseif ($incomplete) { $verdict = 'INCOMPLETE - not a clean result'; $vc = 'Red' }
+    else { $verdict = 'NO LISTED STRINGS FOUND'; $vc = 'Green' }
+    $lines = @("RESULT: $verdict", "",
+        "HIGH $($totals.HIGH)    MEDIUM $($totals.MEDIUM)    LOW $($totals.LOW)    Processes scanned $($script:scanned)")
+    if ($incomplete) { $lines += "Warning: part of this scan did not run." }
+    $lines += "A hit is a lead, not proof (chat and window titles can match)."
+    Out-Line ""
+    Out-Box $lines $vc
+
+    $path = Join-Path ([Environment]::GetFolderPath('Desktop')) ("Onyx-Strings-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    try { $report | Set-Content -LiteralPath $path -Encoding UTF8; Write-Host "  Report saved: $path" -ForegroundColor Green }
+    catch { Write-Host "  Could not save report: $($_.Exception.Message)" -ForegroundColor Yellow }
+    Read-Host "`n  Press Enter to return to the menu" | Out-Null
 }
-
-Out-Line "`n  ------------------------------------------------------------" Cyan
-Out-Line ("  Flagged keywords:  HIGH {0}   MEDIUM {1}   LOW {2}   (processes scanned: {3})" -f $totals.HIGH, $totals.MEDIUM, $totals.LOW, $scannedCount) White
-if ($script:incomplete -or $scannedCount -eq 0) { Out-Line "  Scan INCOMPLETE - do not treat this as clean." Red }
-Out-Line "  A string hit is a lead, not proof: chat messages, server names and window titles can also match." DarkYellow
-
-$path = Join-Path ([Environment]::GetFolderPath('Desktop')) ("Onyx-Strings-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-try { $report | Set-Content -LiteralPath $path -Encoding UTF8; Write-Host "  Report saved: $path" -ForegroundColor Green }
-catch { Write-Host "  Could not save report: $($_.Exception.Message)" -ForegroundColor Yellow }
-Read-Host "`n  Press Enter to exit" | Out-Null

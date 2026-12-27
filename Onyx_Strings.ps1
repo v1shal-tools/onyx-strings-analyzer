@@ -4,6 +4,8 @@
   Read-only scan of javaw.exe / java.exe memory (optionally dwm.exe) for known cheat strings.
 
   -KeywordFile      extra keywords, one per line (flagged MEDIUM)
+  And if u are reading this ur gay 
+
 #>
 param([string]$KeywordFile)
 

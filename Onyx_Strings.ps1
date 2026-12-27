@@ -1,6 +1,6 @@
 #requires -version 5.1
 <#
-  Onyx Strings Analyzer  -  Created by 0 v1shal
+  Onyx Strings Analyzer  -  Created by v1shal
   Read-only scan of javaw.exe / java.exe memory (optionally dwm.exe) for known cheat strings.
 
   -KeywordFile      extra keywords, one per line (flagged MEDIUM)
@@ -232,67 +232,90 @@ $javaSets = @(
 
 # ---------------- interface ----------------
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
-$TL=[string][char]0x2554; $TR=[string][char]0x2557; $BL=[string][char]0x255A; $BR=[string][char]0x255D
-$H=[string][char]0x2550; $V=[string][char]0x2551; $Dot=[string][char]0x25CF; $Arrow=[string][char]0x2514
+$TL=[string][char]0x256D; $TR=[string][char]0x256E; $BL=[string][char]0x2570; $BR=[string][char]0x256F
+$H=[string][char]0x2500; $V=[string][char]0x2502; $Dot=[string][char]0x25CF; $Arrow=[string][char]0x2514
+$Full=[string][char]0x2588; $Shade=[string][char]0x2591
 $Width = 70
-$Colors = @{ HIGH = 'Red'; MEDIUM = 'Yellow'; LOW = 'DarkGray' }
+$Colors = @{ HIGH = 'Red'; MEDIUM = 'Yellow'; LOW = 'Gray' }
 $report = New-Object System.Collections.Generic.List[string]
 
 function Out-Line([string]$Text, [ConsoleColor]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color; $report.Add($Text) }
 
-function Out-Box([string[]]$Lines, [ConsoleColor]$Color = 'Cyan') {
-    Out-Line ("  $TL" + ($H * $Width) + $TR) $Color
-    foreach ($l in $Lines) {
-        if ($l.Length -gt $Width - 2) { $l = $l.Substring(0, $Width - 2) }
-        Out-Line ("  $V  " + $l.PadRight($Width - 2) + $V) $Color
+# Rounded panel with a title. A line can start with "Color|" to set its own text color.
+function Out-Box([string[]]$Lines, [ConsoleColor]$Color = 'Cyan', [string]$Title = '') {
+    $top = if ($Title) { "$H $Title " } else { '' }
+    Out-Line ("  $TL" + $top + ($H * ($Width - $top.Length)) + $TR) $Color
+    foreach ($l in @('') + $Lines + @('')) {
+        $ink = 'White'; $text = $l
+        if ($l -match '^(Red|Yellow|Green|Gray|DarkGray|Cyan|White)\|(.*)$') { $ink = $matches[1]; $text = $matches[2] }
+        if ($text.Length -gt $Width - 3) { $text = $text.Substring(0, $Width - 3) }
+        $text = $text.PadRight($Width - 3)
+        Write-Host "  $V   " -ForegroundColor $Color -NoNewline
+        Write-Host $text -ForegroundColor $ink -NoNewline
+        Write-Host $V -ForegroundColor $Color
+        $report.Add("  $V   $text$V")
     }
     Out-Line ("  $BL" + ($H * $Width) + $BR) $Color
 }
 
 function Show-Header {
     Clear-Host
-    Write-Host @'
+    Write-Host ""
+    $art = @(
+        ' #####   ##    ##  ##    ##  ##    ##',
+        '##   ##  ###   ##   ##  ##    ##  ## ',
+        '##   ##  ## #  ##    ####      ####  ',
+        '##   ##  ##  # ##     ##      ##  ## ',
+        ' #####   ##   ###     ##     ##    ##')
+    $shade = 'White', 'Cyan', 'Cyan', 'DarkCyan', 'DarkCyan'
+    for ($i = 0; $i -lt $art.Count; $i++) { Write-Host ("                " + $art[$i].Replace('#', $Full)) -ForegroundColor $shade[$i] }
+    Write-Host "`n              S T R I N G S    A N A L Y Z E R" -ForegroundColor White
+    Write-Host "                      Created by - v1shal" -ForegroundColor DarkCyan
+    Write-Host ("  " + ($H * ($Width + 2))) -ForegroundColor DarkCyan
+    Write-Host ""
+}
 
-      ____  _   ___     ____  __
-     / __ \| \ | \ \   / /\ \/ /
-    | |  | |  \| |\ \_/ /  \  /
-    | |__| | |\  | \   /   /  \
-     \____/|_| \_|  |_|   /_/\_\
-'@ -ForegroundColor Cyan
-    Write-Host "       S T R I N G S   A N A L Y Z E R" -ForegroundColor White
-    Write-Host "             Created by 0 v1shal`n" -ForegroundColor DarkCyan
+function Show-Status([string]$Label, [bool]$Good, [string]$Text, [ConsoleColor]$BadColor = 'Red') {
+    $c = if ($Good) { 'Green' } else { $BadColor }
+    Write-Host "     $Dot " -ForegroundColor $c -NoNewline
+    Write-Host $Label.PadRight(18) -ForegroundColor Gray -NoNewline
+    Write-Host $Text -ForegroundColor $c
 }
 
 function Show-Menu {
     Show-Header
     $java = @(Get-Process javaw, java -ErrorAction SilentlyContinue)
-    $mc = if ($java.Count) { "RUNNING  (PID $(($java.Id) -join ', '))" } else { "NOT RUNNING" }
-    $adm = if ($admin) { "YES" } else { "NO - run as Administrator for full results" }
-    Write-Host "   $Dot Minecraft / Java : $mc" -ForegroundColor $(if ($java.Count) { 'Green' } else { 'Red' })
-    Write-Host "   $Dot Administrator    : $adm`n" -ForegroundColor $(if ($admin) { 'Green' } else { 'Yellow' })
+    $mc = if ($java.Count) { "Running (PID $(($java.Id) -join ', '))" } else { "Not running" }
+    $adm = if ($admin) { "Yes" } else { "No - results may be incomplete" }
+    Show-Status 'Minecraft / Java' ($java.Count -gt 0) $mc
+    Show-Status 'Administrator' $admin $adm Yellow
+    Write-Host ""
+    $report.Clear()
     Out-Box @(
-        "[1]  Full scan      javaw.exe + dwm.exe",
-        "[2]  Java scan      javaw.exe, all memory",
-        "[3]  Quick scan     javaw.exe, Image + Mapped only",
-        "[4]  Clicker scan   dwm.exe only",
-        "[Q]  Quit")
+        "[1]  Full scan       javaw.exe + dwm.exe",
+        "[2]  Java scan       javaw.exe, all memory",
+        "[3]  Quick scan      javaw.exe, Image + Mapped only",
+        "[4]  Clicker scan    dwm.exe only",
+        "",
+        "DarkGray|[Q]  Quit") Cyan 'MENU'
     $report.Clear()
 }
 
 function Invoke-Target($Proc, [hashtable[]]$Sets, [bool]$Quick) {
     Out-Line ""
-    Out-Line "  >> $($Proc.ProcessName).exe   PID $($Proc.Id)" Cyan
+    Out-Line ("  $H$H $($Proc.ProcessName).exe (PID $($Proc.Id)) " + ($H * 40)) Cyan
     $m = New-Matcher $Sets
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $tick = @{ n = 0 }
     $progress = [Action[long]] {
         param($bytes)
-        $spin = '|/-\'[$tick.n++ % 4]
-        Write-Host ("`r   [{0}] Scanning...  {1,7:N0} MB   {2,4:N0}s" -f $spin, ($bytes / 1MB), $clock.Elapsed.TotalSeconds) -NoNewline -ForegroundColor Yellow
+        $pos = $tick.n++ % 20
+        $bar = ($Shade * $pos) + ($Full * 5) + ($Shade * (19 - $pos))
+        Write-Host ("`r     {0}  {1,7:N0} MB  {2,4:N0}s" -f $bar, ($bytes / 1MB), $clock.Elapsed.TotalSeconds) -NoNewline -ForegroundColor Yellow
     }
-    Write-Host "   [|] Scanning..." -NoNewline -ForegroundColor Yellow
+    Write-Host "     Scanning..." -NoNewline -ForegroundColor Yellow
     $ok = [Memory]::Scan($Proc.Id, $m, $Quick, $progress)
-    Write-Host "`r$(' ' * 60)`r" -NoNewline
+    Write-Host "`r$(' ' * 70)`r" -NoNewline
     if (-not $ok -or [Memory]::Scanned -eq 0) {
         $script:failed++
         Out-Box @("SCAN FAILED - memory could not be read.", "Run as Administrator. This is NOT a clean result.") Red
@@ -307,10 +330,15 @@ function Invoke-Target($Proc, [hashtable[]]$Sets, [bool]$Quick) {
         if (-not $group.Count) { continue }
         $script:totals[$level] += $group.Count
         Out-Line ""
-        Out-Line ("     $H$H $level ($($group.Count)) " + ($H * (52 - $level.Length))) $Colors[$level]
+        Out-Line ("     [ $level ]  $($group.Count) keyword(s)") $Colors[$level]
+        Out-Line ("     {0,-32}{1,7}  {2}" -f 'KEYWORD', 'HITS', 'MEMORY') DarkGray
+        Out-Line ("     " + ($H * 50)) DarkGray
         foreach ($f in $group) {
-            Out-Line ("     $Dot {0,-28} x{1,-6} {2}" -f $f.Keyword, $f.Count, $f.Region) $Colors[$level]
-            foreach ($s in $f.Samples) { Out-Line "       $Arrow $s" DarkGray }
+            Out-Line ("     {0,-32}{1,7}  {2}" -f $f.Keyword, $f.Count, $f.Region) $Colors[$level]
+            foreach ($x in $f.Samples) {
+                if ($x.Length -gt 68) { $x = $x.Substring(0, 65) + '...' }
+                Out-Line "       $Arrow $x" DarkGray
+            }
         }
     }
 }
@@ -318,7 +346,7 @@ function Invoke-Target($Proc, [hashtable[]]$Sets, [bool]$Quick) {
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not [Environment]::Is64BitProcess) { Write-Host "  Run this in 64-bit PowerShell." -ForegroundColor Red; Read-Host "  Press Enter to exit"; return }
 try { [Memory]::EnableDebug() } catch { }
-try { $Host.UI.RawUI.WindowTitle = 'Onyx Strings Analyzer - 0 v1shal' } catch { }
+try { $Host.UI.RawUI.WindowTitle = 'Onyx Strings Analyzer - v1shal' } catch { }
 
 while ($true) {
     Show-Menu
@@ -329,7 +357,7 @@ while ($true) {
     Show-Header
     $script:totals = @{ HIGH = 0; MEDIUM = 0; LOW = 0 }
     $script:scanned = 0; $script:failed = 0
-    $report.Add("Onyx Strings Analyzer - Created by 0 v1shal - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - mode $choice")
+    $report.Add("Onyx Strings Analyzer - Created by v1shal - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - mode $choice")
     $missing = $false
 
     if ($choice -ne '4') {
@@ -348,12 +376,17 @@ while ($true) {
     elseif ($totals.MEDIUM -or $totals.LOW) { $verdict = 'SUSPICIOUS - check the hits by hand'; $vc = 'Yellow' }
     elseif ($incomplete) { $verdict = 'INCOMPLETE - not a clean result'; $vc = 'Red' }
     else { $verdict = 'NO LISTED STRINGS FOUND'; $vc = 'Green' }
-    $lines = @("RESULT: $verdict", "",
-        "HIGH $($totals.HIGH)    MEDIUM $($totals.MEDIUM)    LOW $($totals.LOW)    Processes scanned $($script:scanned)")
-    if ($incomplete) { $lines += "Warning: part of this scan did not run." }
-    $lines += "A hit is a lead, not proof (chat and window titles can match)."
+    $lines = @("$vc|$verdict", "")
+    $max = [Math]::Max(1, ($totals.Values | Measure-Object -Maximum).Maximum)
+    foreach ($level in 'HIGH', 'MEDIUM', 'LOW') {
+        $fill = [int][Math]::Ceiling(30 * $totals[$level] / $max)
+        $lines += "$($Colors[$level])|{0,-8}{1}  {2}" -f $level, (($Full * $fill) + ($Shade * (30 - $fill))), $totals[$level]
+    }
+    $lines += "", "Processes scanned: $($script:scanned)"
+    if ($incomplete) { $lines += "Red|Warning: part of this scan did not run." }
+    $lines += "DarkGray|A hit is a lead, not proof (chat and window titles can match)."
     Out-Line ""
-    Out-Box $lines $vc
+    Out-Box $lines $vc 'RESULT'
 
     $path = Join-Path ([Environment]::GetFolderPath('Desktop')) ("Onyx-Strings-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
     try { $report | Set-Content -LiteralPath $path -Encoding UTF8; Write-Host "  Report saved: $path" -ForegroundColor Green }
